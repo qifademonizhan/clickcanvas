@@ -1,0 +1,823 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>칠빡모 플레이 사이트</title>
+<script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.179.1/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.179.1/examples/jsm/"}}
+</script>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: #101925; color: white; font: 15px system-ui, sans-serif; }
+button, input, select { padding: 10px; margin: 4px; border: 1px solid #53647c; border-radius: 6px; background: #24354a; color: white; }
+button { cursor: pointer; }
+button.active { background: #2878c8; }
+button:disabled { opacity: .5; cursor: default; }
+button.danger { background: #702e37; border-color: #a74b54; }
+input[type=number] { width: 90px; }
+input[type=color] { width: 55px; height: 40px; padding: 3px; }
+header { display: flex; justify-content: space-between; flex-wrap: wrap; background: #182333; padding: 10px; }
+main { padding: 12px; padding-bottom: 60px; }
+#login { min-height: 95vh; display: grid; place-content: center; text-align: center; }
+#login input { width: 180px; max-width: 55vw; }
+.panel { background: #182333; padding: 12px; margin-bottom: 10px; border-radius: 8px; }
+#map { height: 65vh; min-height: 320px; background: #080e18; border-radius: 8px; overflow: hidden; }
+#map canvas { display: block; touch-action: none; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px; margin: 6px 0; background: #24354a; border-radius: 5px; }
+.bar .name { flex: 1; overflow-wrap: anywhere; }
+.swatch { display: inline-block; flex: none; width: 18px; height: 18px; border-radius: 3px; }
+#legend { display: flex; flex-wrap: wrap; gap: 12px; padding: 10px 0; }
+#legend span { display: flex; align-items: center; gap: 5px; }
+#msg { position: fixed; bottom: 0; left: 0; right: 0; background: #101925; color: #ffcf80; padding: 10px; z-index: 100; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<section id="login">
+  <h1>칠빡모 플레이 사이트</h1>
+  <form id="loginForm">
+    <input id="code" type="password" placeholder="접속 코드" required>
+    <button id="loginButton">확인</button>
+  </form>
+</section>
+<section id="app" hidden>
+  <header>
+    <div id="nav">
+      <button id="profiles">프로필 생성</button>
+      <button id="edit">지도편집</button>
+    </div>
+    <div>
+      <button id="view" hidden>지도보기</button>
+      <button id="back" hidden>관리자 돌아가기</button>
+      <button id="logout">로그아웃</button>
+    </div>
+  </header>
+  <main>
+    <h2 id="title"></h2>
+    <section id="create" class="panel" hidden>
+      <input id="name" placeholder="국명">
+      <input id="key" placeholder="국가 코드">
+      <label>국가 색상 <input id="color" type="color" value="#e9a23b"></label>
+      <label>이동력 <input id="radius" type="number" value="5" min="0.1" max="1000" step="0.1"></label>
+      <button id="pick">권역 지정</button>
+      <button id="saveCountry">프로필 생성</button>
+      <div id="selection"></div>
+    </section>
+    <section id="terrain" class="panel" hidden>
+      <button id="fertilityMode">비옥도</button>
+      <button id="mountainMode">산맥</button>
+      <button id="hillMode">언덕</button>
+      <hr>
+      <div id="fertilityOptions">
+        <label>비옥도
+          <select id="fertilityLevel">
+            <option value="1">1단계</option><option value="2">2단계</option>
+            <option value="3">3단계</option><option value="4">4단계</option>
+            <option value="5" selected>5단계</option><option value="6">6단계</option>
+          </select>
+        </label>
+        <div id="legend"></div>
+      </div>
+      <label>가로 <input id="width" type="number" value="100" min="0.1" max="2000"></label>
+      <label>세로 <input id="height" type="number" value="30" min="0.1" max="2000"></label>
+      <label>회전각 <input id="angle" type="number" value="0"></label>
+      <button id="saveTerrain">지형 저장</button>
+      <button id="cancelTerrain">선택 취소</button>
+      <div id="terrainInfo"></div>
+    </section>
+    <div id="map" hidden></div>
+    <section id="countryList" hidden><h3>생성된 프로필</h3><div id="list"></div></section>
+    <section id="terrainList" hidden><h3>저장된 지형</h3><div id="terrainItems"></div></section>
+  </main>
+</section>
+<div id="msg" role="status"></div>
+<script type="module">
+// 1. 라이브러리 및 Firebase (기존 프로젝트 그대로)
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
+import { getFirestore, collection, doc, getDoc, getDocs, setDoc, deleteDoc, onSnapshot, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
+import { getAuth, signInAnonymously, signOut } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
+const firebaseConfig = {
+  apiKey: "AIzaSyAvCU0mruoJDScv4FCPx8nD2zZ2vvyoApU",
+  authDomain: "qifa-23727.firebaseapp.com",
+  projectId: "qifa-23727",
+  storageBucket: "qifa-23727.firebasestorage.app",
+  messagingSenderId: "328358384863",
+  appId: "1:328358384863:web:f5a79cde6bb2deaa22c56a",
+  measurementId: "G-Y4SK4WRGBR"
+};
+const firebase = initializeApp(firebaseConfig);
+const db = getFirestore(firebase);
+const auth = getAuth(firebase);
+
+// 2. 게임 및 지도 설정
+const R = 6000;
+const GLOBE_RADIUS = 100;
+const SURFACE_GAP = 0.003; // 지구본 반지름의 0.003%, 게임 거리 0.18
+const SURFACE_RADIUS = GLOBE_RADIUS + SURFACE_GAP;
+const MAX_SURFACE_STEP = 0.004; // 라디안: 큰 오버레이도 충분히 잘게 분할
+const MIN_CAMERA_HEIGHT = SURFACE_GAP + 0.002;
+const DEG = Math.PI / 180;
+const FERTILITY = {1:"#14532d",2:"#22a447",3:"#a3d94e",4:"#f4df42",5:"#f59e32",6:"#e53935"};
+const TERRAIN_COLORS = { mountains: "#454545", hills: "#bdbdbd" };
+const TERRAIN_NAMES = { fertility: "비옥도", mountains: "산맥", hills: "언덕" };
+const TYPES = ["fertility", "mountains", "hills"];
+const $ = id => document.getElementById(id);
+const show = (id, value) => { $(id).hidden = !value; };
+const msg = value => { $("msg").textContent = value; };
+const num = id => Number($(id).value);
+const norm = value => value.trim().normalize("NFC");
+let countries = [];
+let terrains = { fertility: [], mountains: [], hills: [] };
+let admin = false, current = null, mode = "", terrainMode = "fertility";
+let center = null, draft = null, busy = false, stops = [];
+let sessionEnding = false;
+let land, scene, camera, renderer, controls, earth, overlayGroup, mapPromise;
+let lastBaseMode = "";
+const geometryCache = new WeakMap();
+const terrainGeometryCache = new WeakMap();
+const deletingCountries = new Set();
+
+// 3. 오류 처리
+function run(fn) {
+  return Promise.resolve().then(fn).catch(error => {
+    console.error(error);
+    msg(error.code ? error.code + ": " + error.message : error.message);
+  });
+}
+function timeout(promise, ms, message) {
+  let timer;
+  return Promise.race([promise, new Promise((_, reject) => {
+    timer = setTimeout(() => reject(Error(message)), ms);
+  })]).finally(() => clearTimeout(timer));
+}
+
+// 4. 구면 좌표
+function distance(a, b) { return d3.geoDistance(a, b) * R; }
+function localProjection(p) {
+  return d3.geoAzimuthalEquidistant().rotate([-p[0], -p[1], 0]).scale(R).translate([0, 0]);
+}
+function surfacePoint(p, x, y) { return localProjection(p).invert([x, y]); }
+function toVector(p, radius = GLOBE_RADIUS) {
+  const lng = p[0] * DEG, lat = p[1] * DEG;
+  return new THREE.Vector3(radius * Math.cos(lat) * Math.cos(lng), radius * Math.sin(lat), -radius * Math.cos(lat) * Math.sin(lng));
+}
+function fromVector(v) {
+  const p = v.clone().normalize();
+  return [Math.atan2(-p.z, p.x) / DEG, Math.asin(Math.max(-1, Math.min(1, p.y))) / DEG];
+}
+function fixPolygon(rings) {
+  const g = {type: "Polygon", coordinates: rings};
+  if (d3.geoArea(g) > 2 * Math.PI) rings.forEach(r => r.reverse());
+  return g;
+}
+async function loadLand() {
+  const response = await timeout(fetch("https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/land-10m.json"), 30000, "세계 지도 다운로드 시간 초과");
+  if (!response.ok) throw Error("세계 지도 다운로드 실패");
+  const topology = await response.json();
+  const f = topojson.feature(topology, topology.objects.land);
+  const features = f.type === "FeatureCollection" ? f.features : [f];
+  const geometries = features.flatMap(f => {
+    const g = f.geometry;
+    return g.type === "MultiPolygon" ? g.coordinates.map(rings => fixPolygon(rings)) : [fixPolygon(g.coordinates)];
+  });
+  land = {type: "GeometryCollection", geometries};
+}
+
+// 5. 구면 직사각형 및 기존 지형 규칙
+function rectangle(t) {
+  if (terrainGeometryCache.has(t)) return terrainGeometryCache.get(t);
+  const q = localProjection(t.center), angle = t.angle * DEG;
+  const corners = [[-t.width/2,-t.height/2],[t.width/2,-t.height/2],[t.width/2,t.height/2],[-t.width/2,t.height/2]];
+  const ring = [];
+  for (let i = 0; i < 4; i++) {
+    const a = corners[i], b = corners[(i+1)%4];
+    const n = Math.max(2, Math.ceil(Math.hypot(b[0]-a[0], b[1]-a[1])/5));
+    for (let j = 0; j < n; j++) {
+      const f = j/n, x = a[0]+(b[0]-a[0])*f, y = a[1]+(b[1]-a[1])*f;
+      ring.push(q.invert([x*Math.cos(angle)-y*Math.sin(angle), x*Math.sin(angle)+y*Math.cos(angle)]));
+    }
+  }
+  ring.push([...ring[0]]);
+  const g = fixPolygon([ring]);
+  terrainGeometryCache.set(t, g);
+  return g;
+}
+function insideRectangle(p, t) {
+  if (distance(p, t.center) > Math.hypot(t.width,t.height)/2+1) return false;
+  const [x,y] = localProjection(t.center)(p), a = -t.angle*DEG;
+  const u = x*Math.cos(a)-y*Math.sin(a), v = x*Math.sin(a)+y*Math.cos(a);
+  return Math.abs(u)<=t.width/2 && Math.abs(v)<=t.height/2;
+}
+function movementCost(p) {
+  for (const t of terrains.mountains) if (insideRectangle(p,t)) return 3;
+  for (const t of terrains.hills) if (insideRectangle(p,t)) return 1.25;
+  return 1;
+}
+function fertilityAt(p) {
+  if (!d3.geoContains(land,p)) return null;
+  let level = 5;
+  for (const t of terrains.fertility) if (insideRectangle(p,t)) level = t.level;
+  return level;
+}
+function countryGeometry(c) {
+  if (geometryCache.has(c)) return geometryCache.get(c);
+  const geometries = (c.polys || []).map(poly => {
+    const rings = poly.rings.map(r => {
+      const ring = [];
+      for (let i=0;i<r.xy.length;i+=2) ring.push([r.xy[i],r.xy[i+1]]);
+      return ring;
+    });
+    return fixPolygon(rings);
+  });
+  geometryCache.set(c,geometries);
+  return geometries;
+}
+function occupied(p, existing = countries) {
+  for (const c of existing) {
+    if (!c.center) continue;
+    if (distance(p,c.center)>Number(c.radius||0)+10) continue;
+    for (const g of countryGeometry(c)) if (d3.geoContains(g,p)) return true;
+  }
+  return false;
+}
+
+// 6. 기본 지구본
+function createBaseTexture() {
+  const c = document.createElement("canvas");
+  c.width = Math.min(8192,renderer.capabilities.maxTextureSize); c.height = c.width/2;
+  const ctx = c.getContext("2d");
+  const projection = d3.geoEquirectangular().scale(c.width/(2*Math.PI)).translate([c.width/2,c.height/2]);
+  const path = d3.geoPath(projection,ctx);
+  ctx.fillStyle = "#2878c8"; ctx.fillRect(0,0,c.width,c.height);
+  ctx.beginPath(); path(land);
+  ctx.fillStyle = mode==="edit" && terrainMode==="fertility" ? FERTILITY[5] : "#ffffff";
+  ctx.fill();
+  const texture = new THREE.CanvasTexture(c);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = Math.min(8,renderer.capabilities.getMaxAnisotropy());
+  return texture;
+}
+async function initMap() {
+  if (mapPromise) return mapPromise;
+  if (renderer) return;
+  mapPromise = (async () => {
+    msg("세계 지도 불러오는 중...");
+    await loadLand();
+    scene = new THREE.Scene(); scene.background = new THREE.Color("#080e18");
+    camera = new THREE.PerspectiveCamera(45,1,0.00005,2000);
+    renderer = new THREE.WebGLRenderer({antialias:true, logarithmicDepthBuffer:true});
+    renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+    $("map").appendChild(renderer.domElement);
+    // Three.js 기본 SphereGeometry의 UV는 이 경위도 좌표계와 일치한다.
+    const geometry = new THREE.SphereGeometry(GLOBE_RADIUS,512,256);
+    earth = new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({map:createBaseTexture()}));
+    scene.add(earth);
+    lastBaseMode = mode==="edit" && terrainMode==="fertility" ? "fertility" : "normal";
+    overlayGroup = new THREE.Group(); scene.add(overlayGroup);
+    controls = new OrbitControls(camera,renderer.domElement);
+    controls.enablePan = false; controls.enableDamping = true;
+    controls.minDistance = GLOBE_RADIUS + MIN_CAMERA_HEIGHT;
+    controls.maxDistance = 900;
+    focus([127,36],200);
+    registerPointer(); resize();
+    renderer.setAnimationLoop(() => {
+      if ($("map").hidden) return;
+      controls.update(); updateCameraNear(); renderer.render(scene,camera);
+    });
+    render(); msg("지도 준비 완료");
+  })();
+  try { await mapPromise; }
+  catch (e) {
+    if (renderer) {
+      renderer.setAnimationLoop(null); clearOverlays();
+      earth?.geometry.dispose(); earth?.material.map?.dispose(); earth?.material.dispose();
+      controls?.dispose(); renderer.dispose(); renderer.domElement.remove();
+      renderer = null; controls = null; earth = null; overlayGroup = null;
+    }
+    throw e;
+  } finally { mapPromise = null; }
+}
+function updateCameraNear() {
+  if (!camera) return;
+  const height = Math.max(MIN_CAMERA_HEIGHT,camera.position.length()-GLOBE_RADIUS);
+  const next = Math.max(0.00005,height*0.01);
+  if (Math.abs(camera.near-next)>next*0.02) { camera.near=next; camera.updateProjectionMatrix(); }
+}
+function resize() {
+  if (!renderer || $("map").hidden) return;
+  const w=$("map").clientWidth,h=$("map").clientHeight;
+  if (!w || !h) return;
+  camera.aspect=w/h; camera.updateProjectionMatrix();
+  if (renderer.domElement.clientWidth!==w || renderer.domElement.clientHeight!==h) renderer.setSize(w,h);
+}
+function focus(p,height) {
+  if (!camera || !controls) return;
+  camera.position.copy(toVector(p,GLOBE_RADIUS+Math.max(MIN_CAMERA_HEIGHT,height)));
+  controls.target.set(0,0,0); controls.update(); updateCameraNear();
+}
+
+// 7. 지도 클릭: 계산 기준은 원래 지구본 구면 그대로
+function registerPointer() {
+  const canvas=renderer.domElement, raycaster=new THREE.Raycaster();
+  let start=null;
+  canvas.addEventListener("pointerdown",e=>{ start=[e.clientX,e.clientY,e.pointerId]; });
+  canvas.addEventListener("pointercancel",()=>{start=null;});
+  canvas.addEventListener("pointerup",e=>{
+    if (!start || start[2]!==e.pointerId) return;
+    const moved=Math.hypot(e.clientX-start[0],e.clientY-start[1]); start=null;
+    if (moved>6 || busy || !admin || (mode!=="create" && mode!=="edit")) return;
+    const rect=canvas.getBoundingClientRect();
+    const pointer=new THREE.Vector2((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1);
+    raycaster.setFromCamera(pointer,camera);
+    const hit=raycaster.ray.intersectSphere(new THREE.Sphere(new THREE.Vector3(),GLOBE_RADIUS),new THREE.Vector3());
+    if (!hit) return;
+    run(async()=>{
+      const p=fromVector(hit);
+      if (!d3.geoContains(land,p)) throw Error("육지를 선택하세요");
+      center=p; await preview();
+    });
+  });
+}
+
+// 8. 새로운 동심 구면 오버레이
+function clearOverlays() {
+  if (!overlayGroup) return;
+  while (overlayGroup.children.length) {
+    const mesh=overlayGroup.children[0]; overlayGroup.remove(mesh);
+    mesh.geometry.dispose(); mesh.material.map?.dispose(); mesh.material.dispose();
+  }
+}
+function addSurfaceOverlay(origin,extent,geometries,color,exclusions=[],order=0,multiply=false) {
+  if (!(extent>0) || !geometries.length) return;
+  const size=1024,c=document.createElement("canvas"); c.width=c.height=size;
+  const ctx=c.getContext("2d");
+  const projection=localProjection(origin).scale(R*size/(2*extent)).translate([size/2,size/2]).clipAngle(89).clipExtent([[0,0],[size,size]]);
+  const path=d3.geoPath(projection,ctx);
+  // 바다에는 지형이나 영토가 표시되지 않는다.
+  ctx.beginPath(); path(land); ctx.save(); ctx.clip();
+  ctx.fillStyle=color;
+  for (const g of geometries) { ctx.beginPath(); path(g); ctx.fill(); }
+  ctx.globalCompositeOperation="destination-out";
+  for (const g of exclusions) { ctx.beginPath(); path(g); ctx.fill(); }
+  ctx.restore();
+  const texture=new THREE.CanvasTexture(c);
+  texture.colorSpace=THREE.SRGBColorSpace;
+  // 위치에 따라 틈이 생기지 않도록 같은 반지름으로 모든 오버레이 정점을 생성한다.
+  const segments=Math.max(12,Math.ceil((2*extent/R)/MAX_SURFACE_STEP));
+  const q=localProjection(origin), vertices=[],uvs=[],indices=[];
+  for (let y=0;y<=segments;y++) {
+    for (let x=0;x<=segments;x++) {
+      const u=x/segments,v=y/segments;
+      const p=q.invert([(u*2-1)*extent,(v*2-1)*extent]);
+      const point=toVector(p,SURFACE_RADIUS);
+      vertices.push(point.x,point.y,point.z); uvs.push(u,1-v);
+    }
+  }
+  for (let y=0;y<segments;y++) {
+    for (let x=0;x<segments;x++) {
+      const a=y*(segments+1)+x,b=a+1,c=a+segments+1,d=c+1;
+      indices.push(a,c,b,b,c,d);
+    }
+  }
+  const geometry=new THREE.BufferGeometry();
+  geometry.setAttribute("position",new THREE.Float32BufferAttribute(vertices,3));
+  geometry.setAttribute("uv",new THREE.Float32BufferAttribute(uvs,2)); geometry.setIndex(indices);
+  const material=new THREE.MeshBasicMaterial({
+    map:texture, transparent:true, opacity:1, alphaTest:0.5,
+    depthTest:true, depthWrite:false, side:THREE.FrontSide,
+    polygonOffset:false, toneMapped:false
+  });
+  if (multiply) {
+    // RGB = 기존 색상 × 지형의 회색. 흰 땅은 회색으로, 영토는 원래 색의 어두운 버전으로.
+    // 알파는 그대로 보존하므로 지형을 반투명한 회색으로 덮지 않는다.
+    material.blending=THREE.CustomBlending;
+    material.blendEquation=THREE.AddEquation;
+    material.blendSrc=THREE.ZeroFactor;
+    material.blendDst=THREE.SrcColorFactor;
+    material.blendEquationAlpha=THREE.AddEquation;
+    material.blendSrcAlpha=THREE.ZeroFactor;
+    material.blendDstAlpha=THREE.OneFactor;
+  }
+  const mesh=new THREE.Mesh(geometry,material); mesh.renderOrder=order;
+  overlayGroup.add(mesh);
+}
+
+// 9. 우선순위 큐 (기존 영토 계산 알고리즘)
+class MinHeap {
+  constructor() { this.data=[]; }
+  get length() { return this.data.length; }
+  push(value) {
+    const a=this.data; let i=a.length; a.push(value);
+    while(i>0) {
+      const parent=(i-1)>>1;
+      if(a[parent][0]<=value[0]) break;
+      a[i]=a[parent]; i=parent;
+    }
+    a[i]=value;
+  }
+  pop() {
+    const a=this.data,first=a[0],last=a.pop();
+    if(a.length) {
+      let i=0;
+      while(i*2+1<a.length) {
+        let j=i*2+1;
+        if(j+1<a.length && a[j+1][0]<a[j][0]) j++;
+        if(a[j][0]>=last[0]) break;
+        a[i]=a[j]; i=j;
+      }
+      a[i]=last;
+    }
+    return first;
+  }
+}
+
+// 10. 구면 영토 계산 (기존 이동력, 지형비용, 영토 저장 형식 유지)
+function calculateTerritory(origin,budget) {
+  if(!(budget>=0.1 && budget<=1000)) throw Error("이동력은 0.1~1000");
+  if(occupied(origin)) throw Error("기존 국가의 영토입니다");
+  const HALF=100,N=HALF*2+1,step=budget/HALF,M=N*4;
+  const projection=localProjection(origin);
+  const canvas=document.createElement("canvas"); canvas.width=canvas.height=M;
+  const ctx=canvas.getContext("2d",{willReadFrequently:true});
+  const maskProjection=localProjection(origin).scale(R*4/step).translate([M/2,M/2]).clipAngle(89).clipExtent([[0,0],[M,M]]);
+  const path=d3.geoPath(maskProjection,ctx);
+  ctx.beginPath(); path(land); ctx.fillStyle="#ffffff"; ctx.fill();
+  ctx.globalCompositeOperation="destination-out";
+  for(const c of countries) {
+    if(distance(origin,c.center)>budget+Number(c.radius||0)+10) continue;
+    for(const g of countryGeometry(c)) {
+      ctx.beginPath(); path(g); ctx.fill(); ctx.lineWidth=2; ctx.strokeStyle="#ffffff"; ctx.stroke();
+    }
+  }
+  ctx.globalCompositeOperation="source-over";
+  const pixels=ctx.getImageData(0,0,M,M).data;
+  function passable(x,y) {
+    const a=Math.floor(M/2+x*4),b=Math.floor(M/2+y*4);
+    return a>=0 && b>=0 && a<M && b<M && pixels[(b*M+a)*4+3]>240;
+  }
+  const index=(x,y)=>(y+HALF)*N+x+HALF;
+  const count=N*N,costs=new Float64Array(count).fill(Infinity),reached=new Uint8Array(count),allowed=new Uint8Array(count),points=new Array(count);
+  for(let y=-HALF;y<=HALF;y++) {
+    for(let x=-HALF;x<=HALF;x++) {
+      if(Math.hypot(x,y)>HALF || !passable(x,y)) continue;
+      const i=index(x,y); points[i]=projection.invert([x*step,y*step]); allowed[i]=1;
+    }
+  }
+  const start=index(0,0);
+  if(!allowed[start]) throw Error("이 위치에서 국가 생성 불가");
+  const heap=new MinHeap(); costs[start]=0; heap.push([0,0,0]);
+  const directions=[[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1],[2,1],[2,-1],[-2,1],[-2,-1],[1,2],[-1,2],[1,-2],[-1,-2]];
+  while(heap.length) {
+    const [cost,x,y]=heap.pop(),i=index(x,y);
+    if(reached[i]) continue;
+    reached[i]=1;
+    for(const [dx,dy] of directions) {
+      const a=x+dx,b=y+dy;
+      if(Math.abs(a)>HALF || Math.abs(b)>HALF) continue;
+      const j=index(a,b);
+      if(!allowed[j] || reached[j]) continue;
+      const length=distance(points[i],points[j]);
+      if(cost+length>budget) continue;
+      const interpolate=d3.geoInterpolate(points[i],points[j]);
+      let blocked=false,factor=0;
+      const samples=10;
+      for(let k=0;k<samples;k++) {
+        const p=interpolate((k+0.5)/samples),q=projection(p);
+        if(!passable(q[0]/step,q[1]/step)) {blocked=true;break;}
+        factor+=movementCost(p);
+      }
+      if(blocked) continue;
+      const next=cost+length*factor/samples;
+      if(next>budget || next>=costs[j]) continue;
+      costs[j]=next; heap.push([next,a,b]);
+    }
+  }
+  const safe=new Uint8Array(reached);
+  for(let y=-HALF;y<=HALF;y++) {
+    for(let x=-HALF;x<=HALF;x++) {
+      const i=index(x,y);
+      if(!reached[i]) continue;
+      for(const [dx,dy] of [[-0.5,-0.5],[0.5,-0.5],[-0.5,0.5],[0.5,0.5]]) {
+        if(!passable(x+dx,y+dy)) {safe[i]=0;break;}
+      }
+    }
+  }
+  const contour=d3.contours().size([N,N]).thresholds([0.5])(Array.from(safe))[0];
+  const geometries=contour.coordinates.map(poly=>fixPolygon(poly.map(ring=>ring.map(([x,y])=>projection.invert([(x-N/2)*step,(y-N/2)*step])))));
+  if(!geometries.length) throw Error("생성 가능한 영토 없음");
+  const area=geometries.reduce((sum,g)=>sum+d3.geoArea(g)*R*R,0);
+  const polys=geometries.map(g=>({rings:g.coordinates.map(ring=>({xy:ring.flat()}))}));
+  return {polys,area};
+}
+function neighbors(a,b) {
+  if(!a || !b) return false;
+  const tolerance=Math.max(0.02,Math.max(a.radius,b.radius)/40);
+  if(distance(a.center,b.center)>a.radius+b.radius+tolerance) return false;
+  for(const x of countryGeometry(a)) {
+    for(const y of countryGeometry(b)) {
+      const ar=x.coordinates[0],br=y.coordinates[0];
+      for(const p of ar) {
+        if(d3.geoContains(y,p)) return true;
+        for(const q of br) if(distance(p,q)<=tolerance) return true;
+      }
+      for(const p of br) if(d3.geoContains(x,p)) return true;
+    }
+  }
+  return false;
+}
+
+// 11. 지형 및 국가 미리보기
+function terrainDraft() {
+  const width=num("width"),height=num("height"),angle=num("angle");
+  if(!(width>=0.1 && width<=2000 && height>=0.1 && height<=2000 && Number.isFinite(angle))) throw Error("지형 크기를 확인하세요");
+  return {center:[...center],width,height,angle,level:num("fertilityLevel")};
+}
+async function preview() {
+  if(!center) return;
+  if(mode==="edit") { draft=terrainDraft(); render(); return; }
+  if(mode!=="create" || busy) return;
+  busy=true; draft=null; $("saveCountry").disabled=true;
+  $("selection").textContent=""; msg("구면 권역 계산 중...");
+  try {
+    await new Promise(r=>setTimeout(r,30));
+    const radius=num("radius"),result=calculateTerritory(center,radius);
+    draft={center:[...center],radius,color:$("color").value,polys:result.polys,area:result.area};
+    $("selection").textContent="영토 면적: "+result.area.toFixed(3);
+    render(); msg("권역 계산 완료");
+  } catch(e) { render(); throw e; }
+  finally {busy=false;$("saveCountry").disabled=false;renderLists();}
+}
+
+// 12. 렌더링 순서: 지구본 → 국가 → 언덕 → 산맥
+function terrainExtent(t) { return Math.hypot(t.width,t.height)*0.55; }
+function terrainOverlap(a,b) { return distance(a.center,b.center)<=terrainExtent(a)+terrainExtent(b)+0.01; }
+function renderRelief(order) {
+  // 미리보기 역시 실제 저장 지형과 같은 색상 규칙으로 표시한다.
+  const hills=[...terrains.hills],mountains=[...terrains.mountains];
+  if(mode==="edit" && draft) {
+    if(terrainMode==="hills") hills.push(draft);
+    if(terrainMode==="mountains") mountains.push(draft);
+  }
+  // 산맥과 언덕이 겹치면 산맥만 적용: 기존 이동비용의 산맥 우선 규칙과 일치.
+  // 같은 종류의 지형이 겹쳐도 색이 여러 번 곱해지지 않는다.
+  for(const [type,items] of [["hills",hills],["mountains",mountains]]) {
+    const prior=[];
+    for(const t of items) {
+      const exclusions=(type==="hills" ? [...mountains,...prior] : prior)
+        .filter(p=>terrainOverlap(t,p)).map(rectangle);
+      addSurfaceOverlay(t.center,terrainExtent(t),[rectangle(t)],TERRAIN_COLORS[type],exclusions,order++,true);
+      prior.push(t);
+    }
+  }
+  return order;
+}
+function render() {
+  if(!renderer || !earth || $("map").hidden) return;
+  const fertilityView=mode==="edit" && terrainMode==="fertility";
+  const baseMode=fertilityView?"fertility":"normal";
+  if(lastBaseMode!==baseMode) {
+    earth.material.map?.dispose(); earth.material.map=createBaseTexture(); earth.material.needsUpdate=true; lastBaseMode=baseMode;
+  }
+  clearOverlays(); let order=1;
+  if(fertilityView) {
+    for(const t of terrains.fertility) addSurfaceOverlay(t.center,terrainExtent(t),[rectangle(t)],FERTILITY[t.level],[],order++);
+    if(draft) addSurfaceOverlay(draft.center,terrainExtent(draft),[rectangle(draft)],FERTILITY[draft.level],[],order++);
+  } else {
+    // 지형은 국가 색상 뒤가 아니라 앞에 그린다. 국가 색에 회색 명암이 곱해진다.
+    if(mode!=="edit") {
+      const own=countries.find(c=>c.id===current),prior=[];
+      for(const c of countries) {
+        const geometries=countryGeometry(c);
+        const visible=mode!=="user" || (own && (c.id===own.id || neighbors(own,c)));
+        if(visible) {
+          const exclusions=prior.filter(p=>distance(p.center,c.center)<=p.radius+c.radius+10).flatMap(countryGeometry);
+          addSurfaceOverlay(c.center,c.radius*1.05,geometries,c.color,exclusions,order++);
+        }
+        prior.push(c);
+      }
+      if(mode==="create" && draft) {
+        addSurfaceOverlay(draft.center,draft.radius*1.05,countryGeometry(draft),draft.color,countries.flatMap(countryGeometry),order++);
+      }
+    }
+    renderRelief(order);
+  }
+  resize();
+}
+function setTerrainMode(type) {
+  terrainMode=type; center=null; draft=null;
+  $("fertilityMode").classList.toggle("active",type==="fertility");
+  $("mountainMode").classList.toggle("active",type==="mountains");
+  $("hillMode").classList.toggle("active",type==="hills");
+  show("fertilityOptions",type==="fertility");
+  $("terrainInfo").textContent=type==="fertility"?"기본값 5단계 · 이동속도 영향 없음":type==="mountains"?"산맥 · 이동속도 33.33%":"언덕 · 이동속도 80%";
+  renderLists(); render();
+}
+
+// 13. 화면 전환
+async function screen(next) {
+  mode=next; center=null; draft=null;
+  show("login",false); show("app",true); show("nav",admin && mode!=="user");
+  show("back",admin && mode==="user"); show("view",mode==="user");
+  show("create",mode==="create"); show("terrain",mode==="edit");
+  show("countryList",mode==="create"); show("terrainList",mode==="edit"); show("map",mode!=="user");
+  $("view").textContent="지도보기"; $("selection").textContent="";
+  $("title").textContent=mode==="user"?(countries.find(c=>c.id===current)?.name||"국가 프로필"):mode==="edit"?"지도편집":"프로필 생성";
+  if(mode!=="user") await initMap();
+  if(mode==="edit") setTerrainMode(terrainMode);
+  renderLists(); render();
+}
+
+// 14. 관리자 국가 삭제
+async function removeCountry(id) {
+  if(!admin || mode!=="create") throw Error("관리자만 프로필을 삭제할 수 있습니다");
+  if(busy || deletingCountries.has(id)) return;
+  const c=countries.find(item=>item.id===id);
+  if(!c) throw Error("이미 삭제된 프로필입니다");
+  if(!confirm(`국가 '${c.name}' 프로필을 삭제할까요?\n국가 코드와 영토도 함께 삭제됩니다.\n이 작업은 되돌릴 수 없습니다.`)) return;
+  busy=true; deletingCountries.add(id); $("saveCountry").disabled=true; renderLists();
+  try {
+    await deleteDoc(doc(db,"countries",id));
+    countries=countries.filter(item=>item.id!==id);
+    if(current===id) current=null;
+    // 기존 미리보기에는 삭제된 영토가 반영되어 있을 수 있으므로 재선택하도록 초기화.
+    center=null; draft=null; $("selection").textContent="";
+    render(); msg(c.name+" 프로필 삭제 완료");
+  } finally {
+    deletingCountries.delete(id); busy=false; $("saveCountry").disabled=false; renderLists();
+  }
+}
+function renderLists() {
+  $("list").replaceChildren(); $("terrainItems").replaceChildren();
+  if(!admin) return;
+  for(const c of countries) {
+    const row=document.createElement("div"); row.className="bar";
+    const color=document.createElement("span"); color.className="swatch"; color.style.background=c.color;
+    const name=document.createElement("span"); name.className="name"; name.textContent=c.name;
+    const code=document.createElement("span"); code.textContent=c.code;
+    const enter=document.createElement("button"); enter.textContent="관리자 입장";
+    enter.disabled=busy || deletingCountries.has(c.id);
+    enter.onclick=()=>run(async()=>{if(!admin || busy) return; current=c.id; await screen("user");});
+    const remove=document.createElement("button"); remove.className="danger";
+    remove.textContent=deletingCountries.has(c.id)?"삭제 중...":"삭제";
+    remove.disabled=busy || deletingCountries.has(c.id);
+    remove.onclick=()=>run(()=>removeCountry(c.id));
+    row.append(color,name,code,enter,remove); $("list").append(row);
+  }
+  for(const t of terrains[terrainMode]) {
+    const row=document.createElement("div"); row.className="bar";
+    const name=document.createElement("span"); name.className="name";
+    name.textContent=TERRAIN_NAMES[terrainMode]+(terrainMode==="fertility"?" "+t.level+"단계":"")+" · "+t.width+" × "+t.height;
+    const location=document.createElement("button"); location.textContent="위치";
+    location.onclick=()=>focus(t.center,Math.max(0.01,Math.max(t.width,t.height)/R*200));
+    const remove=document.createElement("button"); remove.textContent="삭제";
+    const type=terrainMode;
+    remove.onclick=()=>run(async()=>{
+      if(!admin || mode!=="edit" || busy) return;
+      if(!confirm("삭제할까요?")) return;
+      await deleteDoc(doc(db,type,t.id));
+    });
+    row.append(name,location,remove); $("terrainItems").append(row);
+  }
+}
+
+// 15. Firebase 데이터 및 멀티플레이 동기화
+function sortedDocs(snapshot) {
+  return snapshot.docs.map(d=>({...d.data(),id:d.id})).sort((a,b)=>{
+    const x=a.createdAt?.toMillis?.()||a.createdMs||0,y=b.createdAt?.toMillis?.()||b.createdMs||0;
+    return x-y||a.id.localeCompare(b.id);
+  });
+}
+async function loadData() {
+  const result=await Promise.all([getDocs(collection(db,"countries")),...TYPES.map(type=>getDocs(collection(db,type)))]);
+  countries=sortedDocs(result[0]); TYPES.forEach((type,i)=>{terrains[type]=sortedDocs(result[i+1]);});
+}
+function unsubscribe() { stops.forEach(stop=>stop()); stops=[]; }
+async function endDeletedSession() {
+  if(sessionEnding) return;
+  sessionEnding=true; unsubscribe();
+  current=null; admin=false; center=null; draft=null; mode="";
+  show("app",false); show("map",false); show("login",true);
+  $("code").value=""; $("loginButton").disabled=true;
+  clearOverlays();
+  try {await signOut(auth); msg("국가 프로필이 삭제되어 접속이 종료되었습니다.");}
+  catch(e) {console.error(e);msg("국가 프로필이 삭제되었습니다. 인증 종료 오류: "+e.message);}
+  finally {sessionEnding=false;$("loginButton").disabled=false;}
+}
+function subscribe() {
+  unsubscribe();
+  stops.push(onSnapshot(collection(db,"countries"),{includeMetadataChanges:true},snapshot=>{
+    countries=sortedDocs(snapshot);
+    // 캐시 또는 아직 확정되지 않은 로컬 변경만으로 접속을 종료하지 않는다.
+    if(!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites && current && !countries.some(c=>c.id===current)) {
+      if(!admin) {run(endDeletedSession);return;}
+      current=null;
+      if(mode==="user") {run(()=>screen("create"));return;}
+    }
+    renderLists(); render();
+  },e=>msg(e.message)));
+  for(const type of TYPES) {
+    stops.push(onSnapshot(collection(db,type),snapshot=>{terrains[type]=sortedDocs(snapshot);renderLists();render();},e=>msg(e.message)));
+  }
+}
+
+// 16. 로그인 / 로그아웃
+$("loginForm").onsubmit=event=>{
+  event.preventDefault();
+  if(sessionEnding || $("loginButton").disabled) return;
+  run(async()=>{
+    $("loginButton").disabled=true;
+    try {
+      msg("1/4 Firebase 인증 중...");
+      if(!auth.currentUser) await timeout(signInAnonymously(auth),20000,"인증 시간 초과");
+      msg("2/4 관리자 설정 확인 중...");
+      const config=await timeout(getDoc(doc(db,"settings","login")),20000,"관리자 설정 시간 초과");
+      if(!config.exists()) throw Error("settings/login 문서가 없습니다");
+      const code=norm($("code").value);
+      msg("3/4 서버 데이터 불러오는 중...");
+      await timeout(loadData(),30000,"데이터 불러오기 시간 초과");
+      admin=code===config.data().adminCode;
+      const country=countries.find(c=>c.code===code);
+      if(!admin && !country) throw Error("잘못된 접속 코드");
+      current=country?.id||null;
+      msg("4/4 화면 준비 중...");
+      await screen(admin?"create":"user"); subscribe(); msg("접속 완료 · v0.6 테스트");
+    } catch(e) {
+      unsubscribe(); admin=false; current=null; mode=""; show("app",false); show("map",false); show("login",true);
+      throw e;
+    } finally {$("loginButton").disabled=false;}
+  });
+};
+$("profiles").onclick=()=>run(async()=>{if(admin && !busy) await screen("create");});
+$("edit").onclick=()=>run(async()=>{if(admin && !busy) await screen("edit");});
+$("back").onclick=()=>run(async()=>{if(admin && !busy) await screen("create");});
+$("logout").onclick=()=>run(async()=>{if(busy) return;unsubscribe();await signOut(auth);location.reload();});
+$("view").onclick=()=>run(async()=>{
+  if(!$("map").hidden) {show("map",false);$("view").textContent="지도보기";return;}
+  show("map",true);$("view").textContent="지도닫기";
+  try {await initMap();}
+  catch(e) {show("map",false);$("view").textContent="지도보기";throw e;}
+  if(mode!=="user" || $("map").hidden) return;
+  render();
+  const c=countries.find(c=>c.id===current);
+  if(c) focus(c.center,Math.max(MIN_CAMERA_HEIGHT,c.radius/R*350));
+});
+
+// 17. 지도 편집 조작
+$("fertilityMode").onclick=()=>{if(admin && mode==="edit" && !busy) setTerrainMode("fertility");};
+$("mountainMode").onclick=()=>{if(admin && mode==="edit" && !busy) setTerrainMode("mountains");};
+$("hillMode").onclick=()=>{if(admin && mode==="edit" && !busy) setTerrainMode("hills");};
+$("pick").onclick=()=>msg("육지에서 국가 시작점을 선택하세요");
+$("cancelTerrain").onclick=()=>{if(busy) return;center=null;draft=null;render();};
+for(const id of ["width","height","angle","fertilityLevel","radius"]) {
+  $(id).onchange=()=>{if(!busy) run(preview);};
+}
+$("color").oninput=()=>{if(mode==="create" && draft) {draft.color=$("color").value;render();}};
+
+// 18. 지형 저장
+$("saveTerrain").onclick=()=>run(async()=>{
+  if(!admin || mode!=="edit" || !center) throw Error("지형 위치를 먼저 선택하세요");
+  if(busy) return;
+  const type=terrainMode,data=terrainDraft(); busy=true; $("saveTerrain").disabled=true;
+  try {
+    await setDoc(doc(collection(db,type)),{...data,createdMs:Date.now(),createdAt:serverTimestamp()});
+    center=null;draft=null;render();msg(TERRAIN_NAMES[type]+" 저장 완료");
+  } finally {busy=false;$("saveTerrain").disabled=false;}
+});
+
+// 19. 국가 생성 (기존 Firestore 문서 형식과 engineVersion 유지)
+$("saveCountry").onclick=()=>run(async()=>{
+  if(!admin || mode!=="create" || !center || busy) throw Error("국가 시작점을 먼저 선택하세요");
+  const name=norm($("name").value),code=norm($("key").value);
+  if(!name) throw Error("국명을 입력하세요");
+  if(Array.from(code).length!==1 || !/^\p{Script=Han}$/u.test(code)) throw Error("국가 코드는 한자 한 글자");
+  busy=true; $("saveCountry").disabled=true; renderLists();
+  try {
+    msg("최신 서버 데이터 확인 중..."); await loadData();
+    const config=await getDoc(doc(db,"settings","login"));
+    if(code===config.data()?.adminCode || countries.some(c=>c.code===code)) throw Error("이미 사용 중인 코드");
+    msg("영토 충돌 및 이동비용 계산 중..."); await new Promise(r=>setTimeout(r,30));
+    const radius=num("radius"),result=calculateTerritory(center,radius);
+    await setDoc(doc(collection(db,"countries")),{
+      name,code,color:$("color").value,center:[...center],radius,polys:result.polys,area:result.area,
+      engineVersion:5,createdMs:Date.now(),createdAt:serverTimestamp()
+    });
+    center=null;draft=null;$("name").value="";$("key").value="";$("selection").textContent="";
+    render();msg("국가 프로필 생성 완료");
+  } finally {busy=false;$("saveCountry").disabled=false;renderLists();}
+});
+
+// 20. 비옥도 범례 및 크기 대응
+for(let i=1;i<=6;i++) {
+  const item=document.createElement("span"),color=document.createElement("i");
+  color.className="swatch";color.style.background=FERTILITY[i];
+  item.append(color,document.createTextNode(i+"단계"+(i===5?" (기본)":""))); $("legend").append(item);
+}
+window.addEventListener("resize",resize);
+</script>
+</body>
+</html>
