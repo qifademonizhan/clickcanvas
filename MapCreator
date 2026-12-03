@@ -1,0 +1,1970 @@
+
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+
+<meta charset="UTF-8">
+
+<meta name="viewport"
+      content="width=device-width, initial-scale=1.0">
+
+<title>칠빡모 플레이 사이트</title>
+
+<script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
+
+<script src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
+
+<script type="importmap">
+{
+    "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.179.1/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.179.1/examples/jsm/"
+    }
+}
+</script>
+
+<style>
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    overflow: hidden;
+    background: #080e18;
+    color: white;
+    font-family: Arial, sans-serif;
+}
+
+#globe {
+    position: fixed;
+    inset: 0;
+    touch-action: none;
+}
+
+#globe canvas {
+    display: block;
+}
+
+#panel {
+    position: absolute;
+    top: 12px;
+    left: 12px;
+    z-index: 10;
+    width: 280px;
+    max-width: calc(100vw - 24px);
+    padding: 16px;
+    background: rgba(15, 23, 35, 0.96);
+    border: 1px solid #435064;
+    border-radius: 8px;
+}
+
+h1 {
+    font-size: 19px;
+    margin: 0 0 8px;
+}
+
+.description {
+    font-size: 12px;
+    color: #aab8ca;
+    line-height: 1.7;
+}
+
+.setting {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 12px 0;
+}
+
+input, button {
+    background: #26364b;
+    color: white;
+    border: 1px solid #52647a;
+    border-radius: 4px;
+    padding: 8px;
+}
+
+input[type="number"] {
+    width: 85px;
+}
+
+input[type="color"] {
+    width: 50px;
+    height: 30px;
+    padding: 2px;
+}
+
+button {
+    cursor: pointer;
+}
+
+button:hover {
+    background: #405775;
+}
+
+button:disabled {
+    opacity: 0.4;
+}
+
+.buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+
+hr {
+    border: 0;
+    border-top: 1px solid #435064;
+    margin: 12px 0;
+}
+
+#information {
+    font-size: 13px;
+    line-height: 1.8;
+    white-space: pre-line;
+}
+
+#status {
+    margin-top: 10px;
+    color: #e9a23b;
+    font-size: 12px;
+}
+
+.legend {
+    display: flex;
+    gap: 12px;
+    font-size: 12px;
+    margin-top: 12px;
+}
+
+.legend span {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.swatch {
+    width: 12px;
+    height: 12px;
+    border-radius: 2px;
+}
+
+@media (max-width: 600px) {
+
+    #panel {
+        top: auto;
+        bottom: 10px;
+        left: 10px;
+        width: 230px;
+        padding: 12px;
+    }
+
+    h1 {
+        font-size: 16px;
+    }
+
+}
+
+</style>
+
+</head>
+
+<body>
+
+<div id="globe"></div>
+
+<div id="panel">
+
+    <h1>칠빡모 플레이 사이트</h1>
+
+    <div class="description">
+        유동제 세계 지도 v0.3<br>
+        지구 반지름: 6000<br>
+        해상 이동: 불가
+    </div>
+
+    <div class="legend">
+
+        <span>
+            <i class="swatch"
+               style="background:#ffffff"></i>
+            육지
+        </span>
+
+        <span>
+            <i class="swatch"
+               style="background:#2878c8"></i>
+            바다
+        </span>
+
+    </div>
+
+    <hr>
+
+    <div class="setting">
+
+        <span>1턴 이동거리</span>
+
+        <input type="number"
+               id="radius"
+               value="5"
+               min="0.1"
+               max="500"
+               step="0.1">
+
+    </div>
+
+    <div class="setting">
+
+        <span>국가 색상</span>
+
+        <input type="color"
+               id="color"
+               value="#e9a23b">
+
+    </div>
+
+    <hr>
+
+    <div id="information">
+        세계 지도 로딩 중...
+    </div>
+
+    <hr>
+
+    <div class="buttons">
+
+        <button id="focus" disabled>
+            권역 확대
+        </button>
+
+        <button id="world" disabled>
+            전체 지구
+        </button>
+
+        <button id="clear" disabled>
+            초기화
+        </button>
+
+    </div>
+
+    <div id="status"></div>
+
+    <hr>
+
+    <div class="description">
+        드래그: 지구본 회전<br>
+        휠 / 핀치: 확대 및 축소<br>
+        육지 클릭: 시작점 지정
+    </div>
+
+</div>
+
+<script type="module">
+
+import * as THREE from "three";
+
+import { OrbitControls }
+    from "three/addons/controls/OrbitControls.js";
+
+
+// ========================================
+// 1. 게임 기본 설정
+// ========================================
+
+const EARTH_RADIUS = 6000;
+
+const RENDER_RADIUS = 100;
+
+const DEFAULT_RADIUS = 5;
+
+const LAND_COLOR = "#ffffff";
+
+const OCEAN_COLOR = "#2878c8";
+
+const BACKGROUND_COLOR = "#080e18";
+
+const GRID_RADIUS = 80;
+
+const container =
+    document.getElementById("globe");
+
+const radiusInput =
+    document.getElementById("radius");
+
+const colorInput =
+    document.getElementById("color");
+
+const information =
+    document.getElementById("information");
+
+const status =
+    document.getElementById("status");
+
+let scene;
+let camera;
+let renderer;
+let controls;
+
+let earth;
+let land;
+
+let selectedPoint = null;
+
+let territoryMesh = null;
+
+let territoryResult = null;
+
+let landIndex = [];
+
+let updateTimer = null;
+
+const raycaster = new THREE.Raycaster();
+
+
+// ========================================
+// 2. 기본 수학 함수
+// ========================================
+
+function radians(value) {
+
+    return value * Math.PI / 180;
+
+}
+
+function degrees(value) {
+
+    return value * 180 / Math.PI;
+
+}
+
+function normalizeLongitude(lng) {
+
+    return ((lng + 540) % 360) - 180;
+
+}
+
+function getRadius() {
+
+    const value = Number(radiusInput.value);
+
+    if (!Number.isFinite(value) || value <= 0) {
+
+        return DEFAULT_RADIUS;
+
+    }
+
+    return Math.max(
+        0.1,
+        Math.min(500, value)
+    );
+
+}
+
+
+// ========================================
+// 3. 구면 좌표 변환
+// ========================================
+
+function toVector(lat, lng, radius = RENDER_RADIUS) {
+
+    const a = radians(lat);
+
+    const b = radians(lng);
+
+    return new THREE.Vector3(
+
+        radius * Math.cos(a) * Math.cos(b),
+
+        radius * Math.sin(a),
+
+        -radius * Math.cos(a) * Math.sin(b)
+
+    );
+
+}
+
+function toLatLng(vector) {
+
+    const p = vector.clone().normalize();
+
+    return {
+
+        lat: degrees(
+            Math.asin(
+                Math.max(-1, Math.min(1, p.y))
+            )
+        ),
+
+        lng: normalizeLongitude(
+            degrees(
+                Math.atan2(-p.z, p.x)
+            )
+        )
+
+    };
+
+}
+
+
+// ========================================
+// 4. 실제 해안선 데이터
+// ========================================
+
+async function loadLand() {
+
+    status.textContent =
+        "세계 해안선 불러오는 중...";
+
+    const response = await fetch(
+
+        "https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/land-10m.json"
+
+    );
+
+    if (!response.ok) {
+
+        throw new Error("해안선 데이터 로딩 실패");
+
+    }
+
+    const topology = await response.json();
+
+    land = topojson.feature(
+
+        topology,
+
+        topology.objects.land
+
+    );
+
+    const polygons = [];
+
+    function collect(object) {
+
+        if (!object) return;
+
+        if (object.type === "FeatureCollection") {
+
+            object.features.forEach(collect);
+
+        } else if (object.type === "Feature") {
+
+            collect(object.geometry);
+
+        } else if (object.type === "GeometryCollection") {
+
+            object.geometries.forEach(collect);
+
+        } else if (object.type === "Polygon") {
+
+            polygons.push(object);
+
+        } else if (object.type === "MultiPolygon") {
+
+            object.coordinates.forEach(coordinates => {
+
+                polygons.push({
+
+                    type: "Polygon",
+
+                    coordinates
+
+                });
+
+            });
+
+        }
+
+    }
+
+    collect(land);
+
+    // 각 육지 폴리곤의 방향을 확인한다.
+    // 방향이 반대이면 바다 전체가 육지로
+    // 인식될 수 있으므로 보정한다.
+
+    for (const polygon of polygons) {
+
+        if (d3.geoArea(polygon) > 2 * Math.PI) {
+
+            polygon.coordinates =
+                polygon.coordinates.map(
+                    ring => ring.slice().reverse()
+                );
+
+        }
+
+    }
+
+    land = {
+
+        type: "GeometryCollection",
+
+        geometries: polygons
+
+    };
+
+    landIndex = polygons.map(geometry => ({
+
+        geometry,
+
+        bounds: d3.geoBounds(geometry)
+
+    }));
+
+}
+
+
+// ========================================
+// 5. 육지 판정
+// ========================================
+
+function isLand(lat, lng) {
+
+    lng = normalizeLongitude(lng);
+
+    for (const item of landIndex) {
+
+        const [[west, south], [east, north]] =
+            item.bounds;
+
+        if (lat < south || lat > north) {
+
+            continue;
+
+        }
+
+        const longitudeInside =
+
+            west <= east
+
+                ? lng >= west && lng <= east
+
+                : lng >= west || lng <= east;
+
+        if (!longitudeInside) {
+
+            continue;
+
+        }
+
+        if (
+
+            d3.geoContains(
+                item.geometry,
+                [lng, lat]
+            )
+
+        ) {
+
+            return true;
+
+        }
+
+    }
+
+    return false;
+
+}
+
+
+// ========================================
+// 6. 백지도 텍스처 생성
+// ========================================
+
+function createEarthTexture() {
+
+    const canvas = document.createElement("canvas");
+
+    const maxSize =
+        renderer.capabilities.maxTextureSize;
+
+    canvas.width = Math.min(8192, maxSize);
+
+    canvas.height = canvas.width / 2;
+
+    const ctx = canvas.getContext("2d");
+
+    // 지구 전체를 파란색으로 채운다.
+
+    ctx.fillStyle = OCEAN_COLOR;
+
+    ctx.fillRect(
+
+        0,
+
+        0,
+
+        canvas.width,
+
+        canvas.height
+
+    );
+
+    const projection = d3.geoEquirectangular()
+
+        .scale(canvas.width / (2 * Math.PI))
+
+        .translate([
+
+            canvas.width / 2,
+
+            canvas.height / 2
+
+        ])
+
+        .precision(0.1);
+
+    const path = d3.geoPath(projection, ctx);
+
+    // 육지만 흰색으로 덮는다.
+
+    ctx.beginPath();
+
+    path(land);
+
+    ctx.fillStyle = LAND_COLOR;
+
+    ctx.fill();
+
+    const texture = new THREE.CanvasTexture(canvas);
+
+    texture.colorSpace = THREE.SRGBColorSpace;
+
+    texture.anisotropy = Math.min(
+
+        8,
+
+        renderer.capabilities.getMaxAnisotropy()
+
+    );
+
+    return texture;
+
+}
+
+
+// ========================================
+// 7. 우선순위 큐
+// ========================================
+
+class MinHeap {
+
+    constructor() {
+
+        this.items = [];
+
+    }
+
+    push(item) {
+
+        const a = this.items;
+
+        a.push(item);
+
+        let i = a.length - 1;
+
+        while (i > 0) {
+
+            const parent = (i - 1) >> 1;
+
+            if (a[parent].cost <= a[i].cost) {
+
+                break;
+
+            }
+
+            [a[parent], a[i]] =
+                [a[i], a[parent]];
+
+            i = parent;
+
+        }
+
+    }
+
+    pop() {
+
+        const a = this.items;
+
+        if (!a.length) return null;
+
+        const first = a[0];
+
+        const last = a.pop();
+
+        if (a.length) {
+
+            a[0] = last;
+
+            let i = 0;
+
+            while (true) {
+
+                let smallest = i;
+
+                const left = i * 2 + 1;
+
+                const right = i * 2 + 2;
+
+                if (
+
+                    left < a.length &&
+
+                    a[left].cost < a[smallest].cost
+
+                ) {
+
+                    smallest = left;
+
+                }
+
+                if (
+
+                    right < a.length &&
+
+                    a[right].cost < a[smallest].cost
+
+                ) {
+
+                    smallest = right;
+
+                }
+
+                if (smallest === i) break;
+
+                [a[i], a[smallest]] =
+                    [a[smallest], a[i]];
+
+                i = smallest;
+
+            }
+
+        }
+
+        return first;
+
+    }
+
+    get size() {
+
+        return this.items.length;
+
+    }
+
+}
+
+
+// ========================================
+// 8. 지역 해안선 마스크
+// ========================================
+
+function createLocalMask(center, radius) {
+
+    const resolution = 1024;
+
+    const extent = radius * 1.01;
+
+    const canvas = document.createElement("canvas");
+
+    canvas.width = resolution;
+
+    canvas.height = resolution;
+
+    const ctx = canvas.getContext(
+
+        "2d",
+
+        { willReadFrequently: true }
+
+    );
+
+    const projection = d3.geoAzimuthalEquidistant()
+
+        .rotate([
+
+            -center.lng,
+
+            -center.lat,
+
+            0
+
+        ])
+
+        .scale(
+
+            EARTH_RADIUS *
+            resolution / (extent * 2)
+
+        )
+
+        .translate([
+
+            resolution / 2,
+
+            resolution / 2
+
+        ])
+
+        .clipAngle(89)
+
+        .clipExtent([
+
+            [0, 0],
+
+            [resolution, resolution]
+
+        ])
+
+        .precision(0.2);
+
+    const path = d3.geoPath(projection, ctx);
+
+    ctx.beginPath();
+
+    path(land);
+
+    ctx.fillStyle = "#ffffff";
+
+    ctx.fill();
+
+    const pixels = ctx.getImageData(
+
+        0,
+
+        0,
+
+        resolution,
+
+        resolution
+
+    ).data;
+
+    function landAt(x, y) {
+
+        const px = Math.floor(
+
+            (x / (extent * 2) + 0.5) *
+            resolution
+
+        );
+
+        const py = Math.floor(
+
+            (y / (extent * 2) + 0.5) *
+            resolution
+
+        );
+
+        if (
+
+            px < 0 || py < 0 ||
+
+            px >= resolution ||
+
+            py >= resolution
+
+        ) {
+
+            return false;
+
+        }
+
+        return pixels[
+
+            (py * resolution + px) * 4 + 3
+
+        ] >= 128;
+
+    }
+
+    return {
+
+        canvas,
+
+        projection,
+
+        landAt,
+
+        resolution,
+
+        extent
+
+    };
+
+}
+
+
+// ========================================
+// 9. 육상 이동 가능 권역 계산
+// ========================================
+
+function calculateTerritory(center, radius) {
+
+    const mask = createLocalMask(center, radius);
+
+    const n = GRID_RADIUS;
+
+    const size = n * 2 + 1;
+
+    const step = radius / n;
+
+    const costs = new Float64Array(size * size);
+
+    costs.fill(Infinity);
+
+    const reached = new Uint8Array(size * size);
+
+    function index(x, y) {
+
+        return (y + n) * size + x + n;
+
+    }
+
+    const directions = [
+
+        [1, 0], [-1, 0],
+
+        [0, 1], [0, -1],
+
+        [1, 1], [1, -1],
+
+        [-1, 1], [-1, -1],
+
+        [2, 1], [2, -1],
+
+        [-2, 1], [-2, -1],
+
+        [1, 2], [-1, 2],
+
+        [1, -2], [-1, -2]
+
+    ];
+
+    // 이동 경로 중간에 바다가 있는지 확인한다.
+
+    function canTravel(x, y, nx, ny) {
+
+        const distance = Math.hypot(
+
+            nx - x,
+
+            ny - y
+
+        ) * step;
+
+        const pixelDistance =
+
+            distance / (mask.extent * 2) *
+            mask.resolution;
+
+        const samples = Math.max(
+
+            4,
+
+            Math.ceil(pixelDistance * 2)
+
+        );
+
+        for (let i = 1; i <= samples; i++) {
+
+            const t = i / samples;
+
+            const px =
+
+                (x + (nx - x) * t) * step;
+
+            const py =
+
+                (y + (ny - y) * t) * step;
+
+            if (!mask.landAt(px, py)) {
+
+                return false;
+
+            }
+
+        }
+
+        return true;
+
+    }
+
+    if (!mask.landAt(0, 0)) {
+
+        throw new Error(
+
+            "시작점이 해안선에 너무 가깝습니다."
+
+        );
+
+    }
+
+    const queue = new MinHeap();
+
+    costs[index(0, 0)] = 0;
+
+    queue.push({
+
+        x: 0,
+
+        y: 0,
+
+        cost: 0
+
+    });
+
+    while (queue.size) {
+
+        const { x, y, cost } = queue.pop();
+
+        const i = index(x, y);
+
+        if (reached[i]) continue;
+
+        if (cost > costs[i]) continue;
+
+        if (cost > radius) continue;
+
+        reached[i] = 1;
+
+        for (const [dx, dy] of directions) {
+
+            const nx = x + dx;
+
+            const ny = y + dy;
+
+            if (
+
+                nx < -n || nx > n ||
+
+                ny < -n || ny > n
+
+            ) {
+
+                continue;
+
+            }
+
+            if (
+
+                Math.hypot(nx, ny) * step >
+
+                radius + 0.000001
+
+            ) {
+
+                continue;
+
+            }
+
+            const ni = index(nx, ny);
+
+            if (reached[ni]) continue;
+
+            const nextCost =
+
+                cost + Math.hypot(dx, dy) * step;
+
+            if (
+
+                nextCost > radius ||
+
+                nextCost >= costs[ni]
+
+            ) {
+
+                continue;
+
+            }
+
+            if (!canTravel(x, y, nx, ny)) {
+
+                continue;
+
+            }
+
+            costs[ni] = nextCost;
+
+            queue.push({
+
+                x: nx,
+
+                y: ny,
+
+                cost: nextCost
+
+            });
+
+        }
+
+    }
+
+    const contours = d3.contours()
+
+        .size([size, size])
+
+        .thresholds([0.5])
+
+        (Array.from(reached));
+
+    return {
+
+        contours,
+
+        mask,
+
+        step,
+
+        n,
+
+        radius,
+
+        center
+
+    };
+
+}
+
+
+// ========================================
+// 10. 국가 영토 텍스처
+// ========================================
+
+function createTerritoryTexture(result) {
+
+    const { mask, contours, step, n } = result;
+
+    const canvas = document.createElement("canvas");
+
+    canvas.width = mask.resolution;
+
+    canvas.height = mask.resolution;
+
+    const ctx = canvas.getContext("2d");
+
+    const scale =
+
+        canvas.width / (mask.extent * 2);
+
+    ctx.beginPath();
+
+    for (const contour of contours) {
+
+        for (const polygon of contour.coordinates) {
+
+            for (const ring of polygon) {
+
+                ring.forEach(([x, y], i) => {
+
+                    const px =
+
+                        canvas.width / 2 +
+
+                        (x - n - 0.5) * step * scale;
+
+                    const py =
+
+                        canvas.height / 2 +
+
+                        (y - n - 0.5) * step * scale;
+
+                    if (i === 0) {
+
+                        ctx.moveTo(px, py);
+
+                    } else {
+
+                        ctx.lineTo(px, py);
+
+                    }
+
+                });
+
+                ctx.closePath();
+
+            }
+
+        }
+
+    }
+
+    ctx.fillStyle = colorInput.value;
+
+    ctx.fill("evenodd");
+
+    // 영토 중 바다에 해당하는 부분 제거
+
+    ctx.globalCompositeOperation = "destination-in";
+
+    ctx.drawImage(mask.canvas, 0, 0);
+
+    ctx.globalCompositeOperation = "source-over";
+
+    // 면적 계산
+
+    const pixels = ctx.getImageData(
+
+        0, 0,
+
+        canvas.width,
+
+        canvas.height
+
+    ).data;
+
+    let filled = 0;
+
+    for (let i = 3; i < pixels.length; i += 4) {
+
+        filled += pixels[i] / 255;
+
+    }
+
+    const area =
+
+        filled *
+
+        (mask.extent * 2 / canvas.width) ** 2;
+
+    const texture = new THREE.CanvasTexture(canvas);
+
+    texture.colorSpace = THREE.SRGBColorSpace;
+
+    return {
+
+        texture,
+
+        area
+
+    };
+
+}
+
+
+// ========================================
+// 11. 기존 영토 제거
+// ========================================
+
+function removeTerritory() {
+
+    if (!territoryMesh) return;
+
+    scene.remove(territoryMesh);
+
+    territoryMesh.geometry.dispose();
+
+    territoryMesh.material.map.dispose();
+
+    territoryMesh.material.dispose();
+
+    territoryMesh = null;
+
+}
+
+
+// ========================================
+// 12. 영토를 구면에 표시
+// ========================================
+
+function drawTerritory(result) {
+
+    removeTerritory();
+
+    const { texture, area } =
+        createTerritoryTexture(result);
+
+    const { mask } = result;
+
+    const segments = 64;
+
+    const positions = [];
+
+    const uvs = [];
+
+    const indices = [];
+
+    // 지구 표면보다 아주 조금 위에 표시한다.
+
+    const surfaceRadius = RENDER_RADIUS + 0.0005;
+
+    for (let y = 0; y <= segments; y++) {
+
+        for (let x = 0; x <= segments; x++) {
+
+            const u = x / segments;
+
+            const v = y / segments;
+
+            const [lng, lat] =
+
+                mask.projection.invert([
+
+                    u * mask.resolution,
+
+                    v * mask.resolution
+
+                ]);
+
+            const p = toVector(
+
+                lat,
+
+                lng,
+
+                surfaceRadius
+
+            );
+
+            positions.push(p.x, p.y, p.z);
+
+            uvs.push(u, 1 - v);
+
+        }
+
+    }
+
+    for (let y = 0; y < segments; y++) {
+
+        for (let x = 0; x < segments; x++) {
+
+            const a = y * (segments + 1) + x;
+
+            const b = a + 1;
+
+            const c = a + segments + 1;
+
+            const d = c + 1;
+
+            indices.push(
+
+                a, c, b,
+
+                b, c, d
+
+            );
+
+        }
+
+    }
+
+    const geometry = new THREE.BufferGeometry();
+
+    geometry.setAttribute(
+
+        "position",
+
+        new THREE.Float32BufferAttribute(
+
+            positions, 3
+
+        )
+
+    );
+
+    geometry.setAttribute(
+
+        "uv",
+
+        new THREE.Float32BufferAttribute(
+
+            uvs, 2
+
+        )
+
+    );
+
+    geometry.setIndex(indices);
+
+    const material = new THREE.MeshBasicMaterial({
+
+        map: texture,
+
+        transparent: true,
+
+        alphaTest: 0.01,
+
+        depthWrite: false,
+
+        side: THREE.DoubleSide,
+
+        toneMapped: false,
+
+        polygonOffset: true,
+
+        polygonOffsetFactor: -2,
+
+        polygonOffsetUnits: -2
+
+    });
+
+    territoryMesh = new THREE.Mesh(
+
+        geometry,
+
+        material
+
+    );
+
+    territoryMesh.renderOrder = 2;
+
+    scene.add(territoryMesh);
+
+    information.textContent =
+
+        "위도: " +
+
+        selectedPoint.lat.toFixed(5) + "°\n" +
+
+        "경도: " +
+
+        selectedPoint.lng.toFixed(5) + "°\n" +
+
+        "이동거리: " +
+
+        result.radius + " / 턴\n" +
+
+        "영토 면적: 약 " +
+
+        area.toFixed(2) + " 제곱거리";
+
+}
+
+
+// ========================================
+// 13. 권역 갱신
+// ========================================
+
+function updateTerritory() {
+
+    if (!selectedPoint) return;
+
+    clearTimeout(updateTimer);
+
+    status.textContent = "권역 계산 중...";
+
+    updateTimer = setTimeout(() => {
+
+        try {
+
+            territoryResult = calculateTerritory(
+
+                selectedPoint,
+
+                getRadius()
+
+            );
+
+            drawTerritory(territoryResult);
+
+            status.textContent = "권역 계산 완료";
+
+        } catch (error) {
+
+            console.error(error);
+
+            removeTerritory();
+
+            territoryResult = null;
+
+            status.textContent = error.message;
+
+        }
+
+    }, 30);
+
+}
+
+
+// ========================================
+// 14. 카메라 이동
+// ========================================
+
+function moveCamera(lat, lng, altitude) {
+
+    const position = toVector(
+
+        lat,
+
+        lng,
+
+        RENDER_RADIUS + altitude
+
+    );
+
+    camera.position.copy(position);
+
+    controls.target.set(0, 0, 0);
+
+    controls.update();
+
+}
+
+function focusTerritory() {
+
+    if (!selectedPoint) return;
+
+    const altitude = Math.max(
+
+        0.02,
+
+        getRadius() / EARTH_RADIUS *
+
+        RENDER_RADIUS * 4
+
+    );
+
+    moveCamera(
+
+        selectedPoint.lat,
+
+        selectedPoint.lng,
+
+        altitude
+
+    );
+
+}
+
+
+// ========================================
+// 15. 지표면 클릭
+// ========================================
+
+function selectLocation(event) {
+
+    const rect =
+
+        renderer.domElement.getBoundingClientRect();
+
+    const pointer = new THREE.Vector2(
+
+        ((event.clientX - rect.left) /
+
+        rect.width) * 2 - 1,
+
+        -((event.clientY - rect.top) /
+
+        rect.height) * 2 + 1
+
+    );
+
+    raycaster.setFromCamera(pointer, camera);
+
+    const intersections =
+
+        raycaster.intersectObject(earth);
+
+    if (!intersections.length) return;
+
+    const point = toLatLng(
+
+        intersections[0].point
+
+    );
+
+    if (!isLand(point.lat, point.lng)) {
+
+        status.textContent =
+
+            "바다에는 국가를 생성할 수 없습니다.";
+
+        return;
+
+    }
+
+    selectedPoint = point;
+
+    removeTerritory();
+
+    territoryResult = null;
+
+    updateTerritory();
+
+}
+
+
+// ========================================
+// 16. 클릭과 드래그 구분
+// ========================================
+
+function registerPointerEvents() {
+
+    let down = null;
+
+    let dragged = false;
+
+    const activePointers = new Set();
+
+    const canvas = renderer.domElement;
+
+    canvas.addEventListener("pointerdown", event => {
+
+        activePointers.add(event.pointerId);
+
+        if (activePointers.size > 1) {
+
+            dragged = true;
+
+            return;
+
+        }
+
+        down = {
+
+            x: event.clientX,
+
+            y: event.clientY,
+
+            id: event.pointerId
+
+        };
+
+        dragged = false;
+
+    });
+
+    canvas.addEventListener("pointermove", event => {
+
+        if (!down) return;
+
+        if (
+
+            Math.hypot(
+
+                event.clientX - down.x,
+
+                event.clientY - down.y
+
+            ) > 5
+
+        ) {
+
+            dragged = true;
+
+        }
+
+    });
+
+    canvas.addEventListener("pointerup", event => {
+
+        if (
+
+            down &&
+
+            down.id === event.pointerId &&
+
+            !dragged &&
+
+            activePointers.size === 1
+
+        ) {
+
+            selectLocation(event);
+
+        }
+
+        activePointers.delete(event.pointerId);
+
+        down = null;
+
+    });
+
+    canvas.addEventListener("pointercancel", event => {
+
+        activePointers.delete(event.pointerId);
+
+        down = null;
+
+        dragged = true;
+
+    });
+
+}
+
+
+// ========================================
+// 17. 지구본 초기화
+// ========================================
+
+async function initialize() {
+
+    scene = new THREE.Scene();
+
+    scene.background =
+
+        new THREE.Color(BACKGROUND_COLOR);
+
+    camera = new THREE.PerspectiveCamera(
+
+        45,
+
+        window.innerWidth / window.innerHeight,
+
+        0.001,
+
+        2000
+
+    );
+
+    renderer = new THREE.WebGLRenderer({
+
+        antialias: true,
+
+        logarithmicDepthBuffer: true
+
+    });
+
+    renderer.setPixelRatio(
+
+        Math.min(window.devicePixelRatio, 2)
+
+    );
+
+    renderer.setSize(
+
+        window.innerWidth,
+
+        window.innerHeight
+
+    );
+
+    renderer.outputColorSpace =
+
+        THREE.SRGBColorSpace;
+
+    renderer.toneMapping =
+
+        THREE.NoToneMapping;
+
+    container.appendChild(renderer.domElement);
+
+    await loadLand();
+
+    const texture = createEarthTexture();
+
+    const geometry = new THREE.SphereGeometry(
+
+        RENDER_RADIUS,
+
+        256,
+
+        128
+
+    );
+
+    // 핵심 변경 사항
+    // 조명의 영향을 받지 않는 재질을 사용한다.
+    // 육지는 흰색, 바다는 파란색 그대로 표시된다.
+
+    const material = new THREE.MeshBasicMaterial({
+
+        map: texture,
+
+        color: 0xffffff,
+
+        toneMapped: false
+
+    });
+
+    earth = new THREE.Mesh(
+
+        geometry,
+
+        material
+
+    );
+
+    scene.add(earth);
+
+    controls = new OrbitControls(
+
+        camera,
+
+        renderer.domElement
+
+    );
+
+    controls.enablePan = false;
+
+    controls.enableZoom = true;
+
+    controls.enableRotate = true;
+
+    controls.enableDamping = true;
+
+    controls.dampingFactor = 0.08;
+
+    controls.minDistance = RENDER_RADIUS + 0.01;
+
+    controls.maxDistance = 1000;
+
+    controls.rotateSpeed = 0.5;
+
+    controls.zoomSpeed = 0.8;
+
+    moveCamera(36, 127, 220);
+
+    registerPointerEvents();
+
+    document.querySelectorAll("button")
+
+        .forEach(button => {
+
+            button.disabled = false;
+
+        });
+
+    information.textContent =
+
+        "육지를 클릭하여 시작점을 지정하세요.";
+
+    status.textContent = "지도 로딩 완료";
+
+    animate();
+
+}
+
+
+// ========================================
+// 18. 렌더링
+// ========================================
+
+function animate() {
+
+    requestAnimationFrame(animate);
+
+    const altitude = Math.max(
+
+        0.01,
+
+        camera.position.length() - RENDER_RADIUS
+
+    );
+
+    // 확대할수록 회전 속도를 낮춘다.
+
+    controls.rotateSpeed = Math.max(
+
+        0.00001,
+
+        Math.min(0.6, altitude / 150)
+
+    );
+
+    controls.update();
+
+    renderer.render(scene, camera);
+
+}
+
+
+// ========================================
+// 19. 인터페이스
+// ========================================
+
+document.getElementById("focus").onclick = () => {
+
+    focusTerritory();
+
+};
+
+document.getElementById("world").onclick = () => {
+
+    if (!camera) return;
+
+    moveCamera(
+
+        selectedPoint?.lat ?? 36,
+
+        selectedPoint?.lng ?? 127,
+
+        220
+
+    );
+
+};
+
+document.getElementById("clear").onclick = () => {
+
+    clearTimeout(updateTimer);
+
+    removeTerritory();
+
+    selectedPoint = null;
+
+    territoryResult = null;
+
+    information.textContent =
+
+        "육지를 클릭하여 시작점을 지정하세요.";
+
+    status.textContent = "초기화 완료";
+
+};
+
+radiusInput.addEventListener(
+
+    "change",
+
+    updateTerritory
+
+);
+
+colorInput.addEventListener("change", () => {
+
+    if (territoryResult) {
+
+        drawTerritory(territoryResult);
+
+    }
+
+});
+
+
+// ========================================
+// 20. 화면 크기 대응
+// ========================================
+
+window.addEventListener("resize", () => {
+
+    if (!renderer || !camera) return;
+
+    camera.aspect =
+
+        window.innerWidth / window.innerHeight;
+
+    camera.updateProjectionMatrix();
+
+    renderer.setSize(
+
+        window.innerWidth,
+
+        window.innerHeight
+
+    );
+
+});
+
+
+// ========================================
+// 21. 실행
+// ========================================
+
+initialize().catch(error => {
+
+    console.error(error);
+
+    status.textContent =
+
+        "지도 로딩 실패: " + error.message;
+
+});
+
+</script>
+
+</body>
+</html>
